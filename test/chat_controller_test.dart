@@ -47,8 +47,12 @@ class FakeChatEngine implements ChatEngine {
     for (final token in tokens) {
       yield TokenEvent(token);
     }
-    yield const DoneEvent(
-      GenerationStats(firstTokenMs: 10, totalMs: 20, tokenCount: 2),
+    yield DoneEvent(
+      GenerationStats(
+        firstTokenMs: tokens.isEmpty ? 0 : 10,
+        totalMs: 20,
+        tokenCount: tokens.length,
+      ),
     );
   }
 
@@ -193,6 +197,75 @@ void main() {
     expect(reply.content, 'Hello there');
   });
 
+  test('leaked think tags are stripped from the visible reply', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.tokens = [
+      '</think>\n',
+      '</think>\n',
+      'Flutter is a UI toolkit from Google.',
+    ];
+
+    await controllerOf(container).send('What is Flutter?');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.content, 'Flutter is a UI toolkit from Google.');
+    expect(reply.content.contains('think'), isFalse);
+  });
+
+  test('endoftext stop tokens cut off past-EOS filler', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.tokens = [
+      'Docker runs containers.',
+      '<|endoftext|>',
+      'Sure! Let me know how I can assist you.',
+    ];
+
+    await controllerOf(container).send('what is docker?');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.content, 'Docker runs containers.');
+    expect(reply.content.contains('endoftext'), isFalse);
+    expect(reply.content.contains('assist you'), isFalse);
+  });
+
+  test('runaway zero loops are stopped and surfaced as an error', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.tokens = [
+      '<|endoftext|>Why are there only 1000',
+      '0' * 80,
+    ];
+
+    await controllerOf(container).send('what is docker');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.isError, isTrue);
+    expect(reply.content, contains('got stuck'));
+    expect(reply.content.contains('00000'), isFalse);
+    expect(engine.stopCount, greaterThan(0));
+  });
+
+  test('thinking-only replies are promoted into visible content', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.thinking = 'The capital of France is Paris.';
+    engine.tokens = const [];
+
+    await controllerOf(container).send('Capital of France?');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.content, 'The capital of France is Paris.');
+    expect(reply.thinking, isNull);
+    expect(reply.isError, isFalse);
+    expect(reply.isStreaming, isFalse);
+  });
+
   test('an engine failure surfaces as an error message, not a crash', () async {
     container.dispose();
     await db.close();
@@ -245,9 +318,8 @@ void main() {
     expect(state.messages, hasLength(2));
     expect(state.messages.last.content, 'Different answer');
     expect(engine.prompts, ['Hi', 'Hi']);
-
-    // History is replayed without the prompt, which send() feeds itself.
-    expect(engine.replays.last, isEmpty);
+    // Fresh native sessions are used per turn; no history replay list required.
+    expect(engine.resetCount, greaterThan(0));
 
     final stored = await container
         .read(chatRepositoryProvider)
@@ -264,7 +336,7 @@ void main() {
     final state = container.read(chatControllerProvider);
     expect(state.messages, isEmpty);
     expect(state.conversation, isNull);
-    expect(engine.resetCount, 1);
+    expect(engine.resetCount, greaterThan(0));
   });
 
   test('opening a saved conversation replays it into the engine', () async {

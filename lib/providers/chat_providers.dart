@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/chat_repository.dart';
 import '../data/models/chat_models.dart';
 import '../services/llm_service.dart';
+import '../services/think_tag_cleaner.dart';
 import '../services/voice/native_speech_service.dart';
 import 'core_providers.dart';
 import 'model_providers.dart';
@@ -149,20 +150,8 @@ class ChatController extends StateNotifier<ChatState> {
 
     state = state.copyWith(messages: keep, clearError: true);
 
-    // Rebuild the session from everything *before* the prompt; _streamReply
-    // feeds the prompt itself, so replaying it here would duplicate the turn.
-    try {
-      await _llm.restoreHistory(
-        messages
-            .sublist(0, lastUserIndex)
-            .where((m) => !m.isError)
-            .map((m) => gemma.Message(text: m.content, isUser: m.isUser))
-            .toList(),
-      );
-    } catch (e) {
-      debugPrint('ChatController: regenerate replay failed: $e');
-    }
-
+    // _streamReply resets the native session and rebuilds clean context from
+    // the UI transcript, so we do not replay into LiteRT here.
     await _streamReply(prompt);
   }
 
@@ -182,6 +171,7 @@ class ChatController extends StateNotifier<ChatState> {
 
     final answer = StringBuffer();
     final thinking = StringBuffer();
+    var stopRequested = false;
     _chunker.clear();
 
     final synth = _ref.read(speechSynthesizerProvider);
@@ -190,7 +180,17 @@ class ChatController extends StateNotifier<ChatState> {
       await synth.stop();
     }
 
-    final stream = _llm.send(prompt);
+    // LiteRT keeps raw assistant text (including <|endoftext|> / runaway
+    // loops) in its KV cache. Replaying that poisons the next answer — so we
+    // always start a fresh native session and, when needed, pass a short
+    // *cleaned* transcript in the prompt text instead.
+    try {
+      await _llm.resetSession();
+    } catch (e) {
+      debugPrint('ChatController: resetSession failed: $e');
+    }
+
+    final stream = _llm.send(_promptWithCleanContext(prompt));
 
     final completer = Completer<void>();
     _subscription = stream.listen(
@@ -198,18 +198,38 @@ class ChatController extends StateNotifier<ChatState> {
         switch (event) {
           case TokenEvent(:final token):
             answer.write(token);
+            final raw = answer.toString();
+            if (!stopRequested &&
+                (ModelOutputCleaner.containsStopToken(raw) ||
+                    ModelOutputCleaner.isRunawayRepetition(raw))) {
+              stopRequested = true;
+              unawaited(_llm.stop());
+            }
+            final visible = ModelOutputCleaner.clean(raw, streaming: true);
             _updateLast(
-              (m) => m.copyWith(content: answer.toString(), isStreaming: true),
+              (m) => m.copyWith(content: visible, isStreaming: true),
             );
             if (settings.speakReplies) {
               final sentence = _chunker.add(token);
-              if (sentence != null) synth.speak(sentence);
+              if (sentence != null) {
+                final spoken = ModelOutputCleaner.clean(sentence);
+                if (spoken.trim().isNotEmpty) synth.speak(spoken);
+              }
             }
           case ThinkingEvent(:final content):
             thinking.write(content);
+            final rawThought = thinking.toString();
+            if (!stopRequested &&
+                ModelOutputCleaner.isRunawayRepetition(rawThought)) {
+              stopRequested = true;
+              unawaited(_llm.stop());
+            }
             _updateLast(
               (m) => m.copyWith(
-                thinking: thinking.toString(),
+                thinking: ModelOutputCleaner.clean(
+                  rawThought,
+                  streaming: true,
+                ),
                 isStreaming: true,
               ),
             );
@@ -228,7 +248,10 @@ class ChatController extends StateNotifier<ChatState> {
       onDone: () async {
         if (settings.speakReplies) {
           final rest = _chunker.flush();
-          if (rest != null) synth.speak(rest);
+          if (rest != null) {
+            final spoken = ModelOutputCleaner.clean(rest);
+            if (spoken.trim().isNotEmpty) synth.speak(spoken);
+          }
         }
         await _finishReply(answer.toString(), thinking.toString());
         if (!completer.isCompleted) completer.complete();
@@ -239,32 +262,91 @@ class ChatController extends StateNotifier<ChatState> {
     await completer.future;
   }
 
+  /// Builds the string actually sent to the model: optional clean prior turns
+  /// plus the new user prompt. Skips unusable assistant replies so filler /
+  /// endoftext / zero-loops cannot steer generation.
+  String _promptWithCleanContext(String prompt) {
+    final prior = state.messages
+        .where((m) => !m.isStreaming && !m.isError)
+        .where((m) => m.content.trim().isNotEmpty)
+        .where(
+          (m) => m.isUser || !ModelOutputCleaner.isUnusableAssistantReply(m.content),
+        )
+        .toList();
+
+    if (prior.isNotEmpty &&
+        prior.last.isUser &&
+        prior.last.content.trim() == prompt.trim()) {
+      prior.removeLast();
+    }
+
+    if (prior.isEmpty) return prompt;
+
+    final ctx =
+        prior.length > 4 ? prior.sublist(prior.length - 4) : prior;
+    final buf = StringBuffer();
+    for (final m in ctx) {
+      buf.writeln('${m.isUser ? 'User' : 'Assistant'}: ${m.content.trim()}');
+    }
+    buf.write('User: $prompt');
+    return buf.toString();
+  }
+
   Future<void> _finishReply(
     String content,
     String thinking, {
     String? errorMessage,
   }) async {
-    final hasText = content.trim().isNotEmpty;
+    var answer = ModelOutputCleaner.finalize(content);
+    var thought = ModelOutputCleaner.finalize(thinking);
+    final lookedBroken = ModelOutputCleaner.containsStopToken(content) ||
+        ModelOutputCleaner.isRunawayRepetition(content) ||
+        ModelOutputCleaner.isRunawayRepetition(thinking);
+
+    // Qwen3 sometimes never leaves <think>…</think>. Promote that text so the
+    // bubble is not left empty / replaced with a generic error.
+    if (answer.isEmpty && thought.isNotEmpty) {
+      answer = thought;
+      thought = '';
+    }
+
+    final unusable =
+        answer.isNotEmpty && ModelOutputCleaner.isUnusableAssistantReply(answer);
+    final hasText = answer.isNotEmpty && !unusable;
+    final stuckMessage =
+        'The model got stuck generating nonsense. '
+        'Tap Regenerate, or start a New Chat.';
     final finalContent = hasText
-        ? content
-        : (errorMessage ?? 'The model returned an empty reply.');
+        ? answer
+        : (errorMessage ??
+              (lookedBroken || unusable
+                  ? stuckMessage
+                  : 'The model returned an empty reply.'));
 
     _updateLast(
       (m) => m.copyWith(
         content: finalContent,
-        thinking: thinking.isEmpty ? null : thinking,
+        thinking: thought.isEmpty ? null : thought,
+        clearThinking: thought.isEmpty,
         isStreaming: false,
-        isError: !hasText && errorMessage != null,
+        isError: !hasText,
       ),
     );
 
     state = state.copyWith(
       isGenerating: false,
-      error: hasText ? null : errorMessage,
+      error: hasText ? null : (errorMessage ?? finalContent),
       clearError: hasText,
     );
 
     await _persistLast();
+
+    // Never leave a polluted native session around for the next send.
+    try {
+      await _llm.resetSession();
+    } catch (e) {
+      debugPrint('ChatController: post-reply reset failed: $e');
+    }
   }
 
   Future<void> _persistLast() async {

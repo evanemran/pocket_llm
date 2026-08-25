@@ -33,9 +33,12 @@ class AppShell extends ConsumerWidget {
     }
 
     // Until something is installed there is nothing to chat with, so the setup
-    // flow owns the whole screen.
-    if (modelState.phase == ModelPhase.needsSetup &&
-        modelState.installedIds.isEmpty) {
+    // flow owns the whole screen — including while the first model downloads.
+    // Gating only on needsSetup used to drop SetupScreen the moment download
+    // began (phase flips to downloading), which hid progress and made the
+    // transfer look stuck.
+    if (modelState.installedIds.isEmpty &&
+        modelState.phase != ModelPhase.checking) {
       return const SetupScreen();
     }
 

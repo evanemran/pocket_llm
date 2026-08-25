@@ -157,14 +157,19 @@ class ModelController extends StateNotifier<ModelState> {
           .edit((s) => s.copyWith(activeModelId: model.id));
       state = state.copyWith(activeId: model.id);
       await loadActive();
-    } on InstallException catch (e) {
+    } catch (e) {
+      // Catch everything — a non-InstallException used to leave phase at
+      // downloading forever, which blocked retries (downloadingId != null).
+      if (!mounted) return;
       state = state.copyWith(
         phase: state.installedIds.isEmpty
             ? ModelPhase.needsSetup
             : ModelPhase.ready,
         clearDownloading: true,
         progress: 0,
-        error: e.message,
+        error: e is InstallException
+            ? e.message
+            : 'Download failed: $e',
       );
     }
   }
