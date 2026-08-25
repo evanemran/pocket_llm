@@ -214,6 +214,24 @@ void main() {
     expect(reply.content.contains('think'), isFalse);
   });
 
+  test('endoftext stop tokens cut off past-EOS filler', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.tokens = [
+      'Docker runs containers.',
+      '<|endoftext|>',
+      'Sure! Let me know how I can assist you.',
+    ];
+
+    await controllerOf(container).send('what is docker?');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.content, 'Docker runs containers.');
+    expect(reply.content.contains('endoftext'), isFalse);
+    expect(reply.content.contains('assist you'), isFalse);
+  });
+
   test('thinking-only replies are promoted into visible content', () async {
     container.dispose();
     await db.close();
@@ -283,8 +301,8 @@ void main() {
     expect(state.messages.last.content, 'Different answer');
     expect(engine.prompts, ['Hi', 'Hi']);
 
-    // History is replayed without the prompt, which send() feeds itself.
-    expect(engine.replays.last, isEmpty);
+    // Engine history is resynced from cleaned UI turns after each reply.
+    expect(engine.replays, isNotEmpty);
 
     final stored = await container
         .read(chatRepositoryProvider)

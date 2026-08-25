@@ -1,26 +1,33 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:intl/intl.dart';
 
 import '../../data/models/chat_models.dart';
+import '../../providers/core_providers.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/icon_tile.dart';
 
 /// One turn in the transcript. User turns sit right in a green bubble with a
 /// timestamp and status tick; assistant turns sit left behind the bot avatar.
-class MessageBubble extends StatelessWidget {
+class MessageBubble extends ConsumerWidget {
   const MessageBubble({super.key, required this.message});
 
   final ChatMessage message;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: message.isUser
           ? _UserBubble(message: message)
-          : _AssistantBubble(message: message),
+          : _AssistantBubble(
+              message: message,
+              showThinking: ref.watch(
+                settingsProvider.select((s) => s.thinking),
+              ),
+            ),
     );
   }
 }
@@ -95,15 +102,20 @@ class _UserBubble extends StatelessWidget {
 }
 
 class _AssistantBubble extends StatelessWidget {
-  const _AssistantBubble({required this.message});
+  const _AssistantBubble({
+    required this.message,
+    required this.showThinking,
+  });
 
   final ChatMessage message;
+  final bool showThinking;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final hasThinking = (message.thinking ?? '').trim().isNotEmpty;
+    final hasThinking =
+        showThinking && (message.thinking ?? '').trim().isNotEmpty;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,

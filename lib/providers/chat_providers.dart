@@ -183,6 +183,7 @@ class ChatController extends StateNotifier<ChatState> {
 
     final answer = StringBuffer();
     final thinking = StringBuffer();
+    var stopRequested = false;
     _chunker.clear();
 
     final synth = _ref.read(speechSynthesizerProvider);
@@ -190,6 +191,10 @@ class ChatController extends StateNotifier<ChatState> {
       await synth.setRate(settings.speechRate);
       await synth.stop();
     }
+
+    // Rebuild the native session from cleaned UI history so a prior turn that
+    // leaked <|endoftext|> / </think> cannot steer this answer.
+    await _resyncEngineHistory(includeLastUser: false);
 
     final stream = _llm.send(prompt);
 
@@ -199,17 +204,19 @@ class ChatController extends StateNotifier<ChatState> {
         switch (event) {
           case TokenEvent(:final token):
             answer.write(token);
-            final visible = ThinkTagCleaner.clean(
-              answer.toString(),
-              streaming: true,
-            );
+            final raw = answer.toString();
+            if (!stopRequested && ModelOutputCleaner.containsStopToken(raw)) {
+              stopRequested = true;
+              unawaited(_llm.stop());
+            }
+            final visible = ModelOutputCleaner.clean(raw, streaming: true);
             _updateLast(
               (m) => m.copyWith(content: visible, isStreaming: true),
             );
             if (settings.speakReplies) {
               final sentence = _chunker.add(token);
               if (sentence != null) {
-                final spoken = ThinkTagCleaner.clean(sentence);
+                final spoken = ModelOutputCleaner.clean(sentence);
                 if (spoken.trim().isNotEmpty) synth.speak(spoken);
               }
             }
@@ -217,7 +224,7 @@ class ChatController extends StateNotifier<ChatState> {
             thinking.write(content);
             _updateLast(
               (m) => m.copyWith(
-                thinking: ThinkTagCleaner.clean(
+                thinking: ModelOutputCleaner.clean(
                   thinking.toString(),
                   streaming: true,
                 ),
@@ -240,7 +247,7 @@ class ChatController extends StateNotifier<ChatState> {
         if (settings.speakReplies) {
           final rest = _chunker.flush();
           if (rest != null) {
-            final spoken = ThinkTagCleaner.clean(rest);
+            final spoken = ModelOutputCleaner.clean(rest);
             if (spoken.trim().isNotEmpty) synth.speak(spoken);
           }
         }
@@ -258,8 +265,8 @@ class ChatController extends StateNotifier<ChatState> {
     String thinking, {
     String? errorMessage,
   }) async {
-    var answer = ThinkTagCleaner.finalize(content);
-    var thought = ThinkTagCleaner.finalize(thinking);
+    var answer = ModelOutputCleaner.finalize(content);
+    var thought = ModelOutputCleaner.finalize(thinking);
 
     // Qwen3 sometimes never leaves <think>…</think>. Promote that text so the
     // bubble is not left empty / replaced with a generic error.
@@ -290,6 +297,30 @@ class ChatController extends StateNotifier<ChatState> {
     );
 
     await _persistLast();
+    // Drop any raw stop tokens from the native KV cache before the next turn.
+    await _resyncEngineHistory(includeLastUser: true);
+  }
+
+  /// Rebuilds the LiteRT conversation from the cleaned UI transcript.
+  ///
+  /// [includeLastUser] is false right before [send] feeds the new prompt, and
+  /// true after a reply is finished so the assistant turn is included.
+  Future<void> _resyncEngineHistory({required bool includeLastUser}) async {
+    final messages = state.messages
+        .where((m) => !m.isError && !m.isStreaming)
+        .where((m) => m.content.trim().isNotEmpty)
+        .toList();
+    if (!includeLastUser && messages.isNotEmpty && messages.last.isUser) {
+      messages.removeLast();
+    }
+    final replay = messages
+        .map((m) => gemma.Message(text: m.content, isUser: m.isUser))
+        .toList();
+    try {
+      await _llm.restoreHistory(replay);
+    } catch (e) {
+      debugPrint('ChatController: history resync failed: $e');
+    }
   }
 
   Future<void> _persistLast() async {

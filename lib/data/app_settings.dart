@@ -63,9 +63,10 @@ class AppSettings {
     this.maxOutputTokens = 1024,
     this.topK = 40,
     this.topP = 0.95,
-    // Off by default: Qwen3 0.6B answers more reliably with /no_think. Users
-    // who want the reasoning block can enable Thinking in Settings.
-    this.thinking = false,
+    // On for Qwen3: the LiteRT 0.6B bundle answers reliably in thinking mode.
+    // The Settings toggle still controls whether the Thinking UI block is
+    // emphasised; the engine always captures reasoning tokens.
+    this.thinking = true,
     this.backend = BackendOption.auto,
     this.systemPrompt = defaultSystemPrompt,
     this.themeMode = AppThemeMode.dark,

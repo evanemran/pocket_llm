@@ -233,16 +233,17 @@ class LlmService implements ChatEngine {
       (config.maxTokens ~/ 2).clamp(256, config.maxTokens),
     );
 
-    // Honour the Thinking toggle. flutter_gemma appends /no_think for Qwen3
-    // when this is false. Always post-clean leaked </think> tags in the chat
-    // layer — LiteRT can still emit orphan closers into the text stream.
+    // Qwen3 0.6B is a reasoning model — the LiteRT bundle expects thinking
+    // mode. Forcing it off (via /no_think) often yields <|endoftext|> and
+    // filler instead of an answer. Match flutter_gemma's example: keep
+    // thinking enabled whenever the catalog model supports it.
     _chat = await m.createChat(
       temperature: config.temperature,
       topK: config.topK,
       topP: config.topP,
       tokenBuffer: buffer,
       maxOutputTokens: config.maxOutputTokens,
-      isThinking: config.thinking && model.supportsThinking,
+      isThinking: model.supportsThinking,
       modelType: model.modelType,
       systemInstruction: config.systemPrompt.trim().isEmpty
           ? null

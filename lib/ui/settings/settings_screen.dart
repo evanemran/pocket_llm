@@ -94,11 +94,13 @@ class SettingsScreen extends ConsumerWidget {
               SettingsSwitchTile(
                 label: 'Thinking Mode',
                 subtitle: model.activeModel?.supportsThinking ?? false
-                    ? 'Show the model\'s reasoning before its answer'
+                    ? 'Show the reasoning block above answers (recommended for Qwen3)'
                     : 'Not supported by the active model',
                 value: settings.thinking,
                 onChanged: (model.activeModel?.supportsThinking ?? false)
-                    ? (v) => applyAndReload(settings.copyWith(thinking: v))
+                    ? (v) => ref
+                        .read(settingsProvider.notifier)
+                        .edit((s) => s.copyWith(thinking: v))
                     : (_) {},
               ),
               SettingsTile(
