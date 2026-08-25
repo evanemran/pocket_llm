@@ -81,6 +81,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
       body: Column(
         children: [
+          if (model.phase == ModelPhase.downloading)
+            _StatusStrip(
+              icon: Icons.download,
+              message:
+                  'Downloading model… ${model.progress}%',
+              showProgress: true,
+            ),
           if (model.phase == ModelPhase.loading)
             const _StatusStrip(
               icon: Icons.hourglass_empty,

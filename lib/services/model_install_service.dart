@@ -100,10 +100,10 @@ class ModelInstallService {
     final cancelToken = CancelToken();
     _inFlight[model.id] = cancelToken;
 
-    await DownloadNotification.requestPermission();
-    await DownloadNotification.start(model.name);
-
     try {
+      await DownloadNotification.requestPermission();
+      await DownloadNotification.start(model.name);
+
       await FlutterGemma.installModel(
         modelType: model.modelType,
         fileType: ModelFileType.litertlm,
@@ -141,6 +141,7 @@ class ModelInstallService {
         throw const InstallException('Download cancelled.');
       }
       await DownloadNotification.fail(model.name);
+      if (e is InstallException) rethrow;
       throw InstallException('Download failed: $e');
     } finally {
       _inFlight.remove(model.id);
