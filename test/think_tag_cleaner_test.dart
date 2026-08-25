@@ -37,6 +37,31 @@ void main() {
     );
   });
 
+  test('detects and trims runaway zero loops', () {
+    final looping = 'Why are there only 1000${'0' * 80}';
+    expect(ModelOutputCleaner.isRunawayRepetition(looping), isTrue);
+    expect(
+      ModelOutputCleaner.finalize(looping),
+      'Why are there only 1000',
+    );
+    expect(
+      ModelOutputCleaner.isUnusableAssistantReply(
+        '<|endoftext|>Why are there only 1000${'0' * 80}',
+      ),
+      isTrue,
+    );
+  });
+
+  test('flags short filler assistants as unusable for replay', () {
+    expect(
+      ModelOutputCleaner.isUnusableAssistantReply(
+        "Certainly! Let me know if you'd like a response in another way. "
+        "I'm here to help!",
+      ),
+      isTrue,
+    );
+  });
+
   test('hides partial trailing tags while streaming', () {
     expect(
       ModelOutputCleaner.clean('Hello </th', streaming: true),

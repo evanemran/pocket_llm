@@ -232,6 +232,24 @@ void main() {
     expect(reply.content.contains('assist you'), isFalse);
   });
 
+  test('runaway zero loops are stopped and surfaced as an error', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.tokens = [
+      '<|endoftext|>Why are there only 1000',
+      '0' * 80,
+    ];
+
+    await controllerOf(container).send('what is docker');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.isError, isTrue);
+    expect(reply.content, contains('got stuck'));
+    expect(reply.content.contains('00000'), isFalse);
+    expect(engine.stopCount, greaterThan(0));
+  });
+
   test('thinking-only replies are promoted into visible content', () async {
     container.dispose();
     await db.close();
@@ -300,9 +318,8 @@ void main() {
     expect(state.messages, hasLength(2));
     expect(state.messages.last.content, 'Different answer');
     expect(engine.prompts, ['Hi', 'Hi']);
-
-    // Engine history is resynced from cleaned UI turns after each reply.
-    expect(engine.replays, isNotEmpty);
+    // Fresh native sessions are used per turn; no history replay list required.
+    expect(engine.resetCount, greaterThan(0));
 
     final stored = await container
         .read(chatRepositoryProvider)
@@ -319,7 +336,7 @@ void main() {
     final state = container.read(chatControllerProvider);
     expect(state.messages, isEmpty);
     expect(state.conversation, isNull);
-    expect(engine.resetCount, 1);
+    expect(engine.resetCount, greaterThan(0));
   });
 
   test('opening a saved conversation replays it into the engine', () async {
