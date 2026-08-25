@@ -233,18 +233,16 @@ class LlmService implements ChatEngine {
       (config.maxTokens ~/ 2).clamp(256, config.maxTokens),
     );
 
-    // Always enable the thinking stream for models that can emit <think>
-    // tags. flutter_gemma discards ThinkingResponse when isThinking is false,
-    // which leaves an empty reply if Qwen3 spends the whole budget inside a
-    // think block (common when /no_think is ignored). We still honour the
-    // user's thinking toggle in [send] via /no_think.
+    // Honour the Thinking toggle. flutter_gemma appends /no_think for Qwen3
+    // when this is false. Always post-clean leaked </think> tags in the chat
+    // layer — LiteRT can still emit orphan closers into the text stream.
     _chat = await m.createChat(
       temperature: config.temperature,
       topK: config.topK,
       topP: config.topP,
       tokenBuffer: buffer,
       maxOutputTokens: config.maxOutputTokens,
-      isThinking: model.supportsThinking,
+      isThinking: config.thinking && model.supportsThinking,
       modelType: model.modelType,
       systemInstruction: config.systemPrompt.trim().isEmpty
           ? null
@@ -310,20 +308,7 @@ class LlmService implements ChatEngine {
     int tokenCount = 0;
 
     try {
-      // createChat always sets isThinking for reasoning models so think-tag
-      // tokens are not dropped. When the user has thinking off, ask the model
-      // to skip reasoning the same way flutter_gemma would have.
-      var text = prompt;
-      final model = _loadedModel;
-      final config = _loadedConfig;
-      if (model != null &&
-          config != null &&
-          !config.thinking &&
-          model.modelType == ModelType.qwen3) {
-        text = '$prompt /no_think';
-      }
-
-      await chat.addQueryChunk(Message.text(text: text, isUser: true));
+      await chat.addQueryChunk(Message.text(text: prompt, isUser: true));
 
       await for (final response in chat.generateChatResponseAsync()) {
         if (_stopRequested) break;

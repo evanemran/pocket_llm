@@ -197,6 +197,23 @@ void main() {
     expect(reply.content, 'Hello there');
   });
 
+  test('leaked think tags are stripped from the visible reply', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.tokens = [
+      '</think>\n',
+      '</think>\n',
+      'Flutter is a UI toolkit from Google.',
+    ];
+
+    await controllerOf(container).send('What is Flutter?');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.content, 'Flutter is a UI toolkit from Google.');
+    expect(reply.content.contains('think'), isFalse);
+  });
+
   test('thinking-only replies are promoted into visible content', () async {
     container.dispose();
     await db.close();

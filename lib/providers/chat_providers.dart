@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/chat_repository.dart';
 import '../data/models/chat_models.dart';
 import '../services/llm_service.dart';
+import '../services/think_tag_cleaner.dart';
 import '../services/voice/native_speech_service.dart';
 import 'core_providers.dart';
 import 'model_providers.dart';
@@ -198,18 +199,28 @@ class ChatController extends StateNotifier<ChatState> {
         switch (event) {
           case TokenEvent(:final token):
             answer.write(token);
+            final visible = ThinkTagCleaner.clean(
+              answer.toString(),
+              streaming: true,
+            );
             _updateLast(
-              (m) => m.copyWith(content: answer.toString(), isStreaming: true),
+              (m) => m.copyWith(content: visible, isStreaming: true),
             );
             if (settings.speakReplies) {
               final sentence = _chunker.add(token);
-              if (sentence != null) synth.speak(sentence);
+              if (sentence != null) {
+                final spoken = ThinkTagCleaner.clean(sentence);
+                if (spoken.trim().isNotEmpty) synth.speak(spoken);
+              }
             }
           case ThinkingEvent(:final content):
             thinking.write(content);
             _updateLast(
               (m) => m.copyWith(
-                thinking: thinking.toString(),
+                thinking: ThinkTagCleaner.clean(
+                  thinking.toString(),
+                  streaming: true,
+                ),
                 isStreaming: true,
               ),
             );
@@ -228,7 +239,10 @@ class ChatController extends StateNotifier<ChatState> {
       onDone: () async {
         if (settings.speakReplies) {
           final rest = _chunker.flush();
-          if (rest != null) synth.speak(rest);
+          if (rest != null) {
+            final spoken = ThinkTagCleaner.clean(rest);
+            if (spoken.trim().isNotEmpty) synth.speak(spoken);
+          }
         }
         await _finishReply(answer.toString(), thinking.toString());
         if (!completer.isCompleted) completer.complete();
@@ -244,17 +258,17 @@ class ChatController extends StateNotifier<ChatState> {
     String thinking, {
     String? errorMessage,
   }) async {
-    var answer = content;
-    var thought = thinking.trim();
+    var answer = ThinkTagCleaner.finalize(content);
+    var thought = ThinkTagCleaner.finalize(thinking);
 
     // Qwen3 sometimes never leaves <think>…</think>. Promote that text so the
     // bubble is not left empty / replaced with a generic error.
-    if (answer.trim().isEmpty && thought.isNotEmpty) {
+    if (answer.isEmpty && thought.isNotEmpty) {
       answer = thought;
       thought = '';
     }
 
-    final hasText = answer.trim().isNotEmpty;
+    final hasText = answer.isNotEmpty;
     final finalContent = hasText
         ? answer
         : (errorMessage ?? 'The model returned an empty reply.');

@@ -63,10 +63,9 @@ class AppSettings {
     this.maxOutputTokens = 1024,
     this.topK = 40,
     this.topP = 0.95,
-    // On by default: the stock model is Qwen3, which reasons in <think> tags.
-    // Leaving this off made flutter_gemma discard that stream and often left
-    // the chat bubble empty.
-    this.thinking = true,
+    // Off by default: Qwen3 0.6B answers more reliably with /no_think. Users
+    // who want the reasoning block can enable Thinking in Settings.
+    this.thinking = false,
     this.backend = BackendOption.auto,
     this.systemPrompt = defaultSystemPrompt,
     this.themeMode = AppThemeMode.dark,
