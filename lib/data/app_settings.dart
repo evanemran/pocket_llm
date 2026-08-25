@@ -63,7 +63,10 @@ class AppSettings {
     this.maxOutputTokens = 1024,
     this.topK = 40,
     this.topP = 0.95,
-    this.thinking = false,
+    // On by default: the stock model is Qwen3, which reasons in <think> tags.
+    // Leaving this off made flutter_gemma discard that stream and often left
+    // the chat bubble empty.
+    this.thinking = true,
     this.backend = BackendOption.auto,
     this.systemPrompt = defaultSystemPrompt,
     this.themeMode = AppThemeMode.dark,

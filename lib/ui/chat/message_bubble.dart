@@ -130,12 +130,18 @@ class _AssistantBubble extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (hasThinking) ...[
-                  ThinkingBlock(content: message.thinking!),
+                  ThinkingBlock(
+                    content: message.thinking!,
+                    // Expand while the answer has not started so the user can
+                    // actually read the reasoning instead of staring at dots.
+                    initiallyExpanded: message.content.trim().isEmpty,
+                  ),
                   const SizedBox(height: 8),
                 ],
-                if (message.content.trim().isEmpty && message.isStreaming)
-                  const _TypingIndicator()
-                else
+                if (message.content.trim().isEmpty) ...[
+                  if (message.isStreaming && !hasThinking)
+                    const _TypingIndicator(),
+                ] else
                   _Body(message: message),
                 if (!message.isStreaming) ...[
                   const SizedBox(height: 6),
@@ -174,22 +180,38 @@ class _Body extends StatelessWidget {
     return GptMarkdown(
       message.content,
       style: theme.textTheme.bodyLarge,
+      isStreaming: message.isStreaming,
     );
   }
 }
 
 /// Collapsible reasoning block shown above the answer for thinking models.
 class ThinkingBlock extends StatefulWidget {
-  const ThinkingBlock({super.key, required this.content});
+  const ThinkingBlock({
+    super.key,
+    required this.content,
+    this.initiallyExpanded = false,
+  });
 
   final String content;
+  final bool initiallyExpanded;
 
   @override
   State<ThinkingBlock> createState() => _ThinkingBlockState();
 }
 
 class _ThinkingBlockState extends State<ThinkingBlock> {
-  bool _expanded = false;
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  void didUpdateWidget(covariant ThinkingBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Follow the parent when it opens the block for a think-only stream, but
+    // do not yank it shut if the user already expanded it by hand.
+    if (widget.initiallyExpanded && !_expanded) {
+      _expanded = true;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

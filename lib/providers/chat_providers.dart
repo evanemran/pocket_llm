@@ -244,15 +244,26 @@ class ChatController extends StateNotifier<ChatState> {
     String thinking, {
     String? errorMessage,
   }) async {
-    final hasText = content.trim().isNotEmpty;
+    var answer = content;
+    var thought = thinking.trim();
+
+    // Qwen3 sometimes never leaves <think>…</think>. Promote that text so the
+    // bubble is not left empty / replaced with a generic error.
+    if (answer.trim().isEmpty && thought.isNotEmpty) {
+      answer = thought;
+      thought = '';
+    }
+
+    final hasText = answer.trim().isNotEmpty;
     final finalContent = hasText
-        ? content
+        ? answer
         : (errorMessage ?? 'The model returned an empty reply.');
 
     _updateLast(
       (m) => m.copyWith(
         content: finalContent,
-        thinking: thinking.isEmpty ? null : thinking,
+        thinking: thought.isEmpty ? null : thought,
+        clearThinking: thought.isEmpty,
         isStreaming: false,
         isError: !hasText && errorMessage != null,
       ),

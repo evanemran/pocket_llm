@@ -50,7 +50,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
     ref.listen(
       chatControllerProvider.select(
-        (s) => s.messages.isEmpty ? 0 : s.messages.last.content.length,
+        (s) {
+          if (s.messages.isEmpty) return 0;
+          final last = s.messages.last;
+          return last.content.length + (last.thinking?.length ?? 0);
+        },
       ),
       (_, _) => _scrollToBottom(),
     );

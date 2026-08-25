@@ -47,8 +47,12 @@ class FakeChatEngine implements ChatEngine {
     for (final token in tokens) {
       yield TokenEvent(token);
     }
-    yield const DoneEvent(
-      GenerationStats(firstTokenMs: 10, totalMs: 20, tokenCount: 2),
+    yield DoneEvent(
+      GenerationStats(
+        firstTokenMs: tokens.isEmpty ? 0 : 10,
+        totalMs: 20,
+        tokenCount: tokens.length,
+      ),
     );
   }
 
@@ -191,6 +195,22 @@ void main() {
     final reply = container.read(chatControllerProvider).messages.last;
     expect(reply.thinking, 'Considering the question.');
     expect(reply.content, 'Hello there');
+  });
+
+  test('thinking-only replies are promoted into visible content', () async {
+    container.dispose();
+    await db.close();
+    container = await makeContainer();
+    engine.thinking = 'The capital of France is Paris.';
+    engine.tokens = const [];
+
+    await controllerOf(container).send('Capital of France?');
+
+    final reply = container.read(chatControllerProvider).messages.last;
+    expect(reply.content, 'The capital of France is Paris.');
+    expect(reply.thinking, isNull);
+    expect(reply.isError, isFalse);
+    expect(reply.isStreaming, isFalse);
   });
 
   test('an engine failure surfaces as an error message, not a crash', () async {
